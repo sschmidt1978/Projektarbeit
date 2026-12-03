@@ -34,6 +34,7 @@ Window {
                     id: textField
                     anchors.verticalCenter: parent.verticalCenter
                     width: (parent.width / 3) - 10
+                    Component.onCompleted: text = myWeatherGrabber.location
                     placeholderText: qsTr("Delmenhorst")
                 }
                 Button {

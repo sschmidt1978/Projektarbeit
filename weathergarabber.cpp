@@ -1,7 +1,14 @@
 #include "weathergarabber.h"
 
+#include <QSettings>
+
 WeatherGrabber::WeatherGrabber(QObject *parent) : QObject(parent)
 {
+    QSettings settings;
+    m_location = settings.value("location", m_location).toString().trimmed();
+    if (m_location.isEmpty())
+        m_location = "Delmenhorst";
+
     {
         owmIcons.insert(0,QChar(0xf056)); //tornado
         //Thunderstorms icons
@@ -141,10 +148,17 @@ void WeatherGrabber::TickTimerTimeout()
 
 void WeatherGrabber::setLocation(const QString &a)
 {
-    if (!a.isEmpty())
-    {
-        m_location = a;
-    }
+    const QString normalized = a.trimmed();
+    if (normalized.isEmpty() || normalized == m_location)
+        return;
+
+    m_location = normalized;
+
+    QSettings settings;
+    settings.setValue("location", m_location);
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        qWarning() << "Unable to save location setting:" << settings.status();
 }
 
 QString WeatherGrabber::location() const

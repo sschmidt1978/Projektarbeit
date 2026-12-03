@@ -8,6 +8,8 @@
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("Probearbeit");
+    QCoreApplication::setApplicationName("Probearbeit");
     QQmlApplicationEngine engine;
 
     WeatherGrabber worker;
