@@ -1,0 +1,14 @@
+/build/
+/Makefile
+/Probearbeit
+/.qmake.stash
+/moc_*.cpp
+/moc_*.h
+/moc_predefs.h
+/qrc_*.cpp
+*.o
+*.obj
+*.pro.user*
+/current_weather.json
+/forecast_weather.json
+/openweathermap_api_key.h

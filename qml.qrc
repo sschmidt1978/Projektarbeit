@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/">
+        <file>main.qml</file>
+    </qresource>
+    <qresource prefix="/fonts">
+        <file>weathericons-regular-webfont.ttf</file>
+    </qresource>
+</RCC>
