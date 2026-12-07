@@ -1,4 +1,8 @@
-QT += quick network
+QT += quick network positioning
+
+android {
+    ANDROID_PACKAGE_SOURCE_DIR = $$PWD/android
+}
 
 CONFIG += c++11
 

@@ -29,40 +29,48 @@ Window {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 spacing: 10
-
                 TextField {
                     id: textField
                     anchors.verticalCenter: parent.verticalCenter
-                    width: (parent.width / 3) - 10
-                    Component.onCompleted: text = myWeatherGrabber.location
-                    placeholderText: qsTr("Delmenhorst")
+                    width: (parent.width * 0.65) - 10
+                    placeholderText: qsTr("Standort")
+                    text: myWeatherGrabber.location
+                }
+                Text {
+                    id: locationStatus
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: (parent.width * 0.35) - 10
+                    text: myWeatherGrabber.weatherStatus.length > 0
+                          ? myWeatherGrabber.weatherStatus
+                          : myWeatherGrabber.locationStatus
+                    font.pixelSize: Math.round(14 * window.fontScale)
+                    elide: Text.ElideRight
+                }
+            }
+            Row {
+                id: weatherButtonRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 0.08 * parent.height
+                spacing: 10
+                Button {
+                    id: locationButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: (parent.width / 2) - 10
+                    text: qsTr("Aktuellen Standort")
+
+                    onClicked: myWeatherGrabber.determineLocation()
                 }
                 Button {
-                    id: currButton
+                    id: weatherButton
                     anchors.verticalCenter: parent.verticalCenter
-                    width: (parent.width / 3) - 10
-                    text: qsTr("Current Weather")
+                    width: (parent.width / 2) - 10
+                    text: qsTr("Wetter anzeigen")
 
-                    Connections {
-                        target: currButton  // wer löst das Event aus
-                        function onClicked() {
-                            myWeatherGrabber.location = textField.text
-                            myWeatherGrabber.readCurrWeather() // wohin geht das Event
-                        }
-                    }
-                }
-                Button {
-                    id: forecastButton
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: (parent.width / 3) - 10
-                    text: qsTr("Forecast Weather")
-
-                    Connections {
-                        target: forecastButton  // wer löst das Event aus
-                        function onClicked() {
-                            myWeatherGrabber.location = textField.text
-                            myWeatherGrabber.readForecastWeather() // wohin geht das Event
-                        }
+                    onClicked: {
+                        myWeatherGrabber.location = textField.text
+                        myWeatherGrabber.readCurrWeather()
+                        myWeatherGrabber.readForecastWeather()
                     }
                 }
             }
@@ -70,7 +78,7 @@ Window {
                 id: columHolder
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 0.7 * parent.height
+                height: 0.62 * parent.height
 
                 Column {
                     id: currentWeatherColumn

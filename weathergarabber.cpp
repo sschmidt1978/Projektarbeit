@@ -1,6 +1,7 @@
 #include "weathergarabber.h"
 
 #include <QSettings>
+#include <QGeoPositionInfo>
 
 WeatherGrabber::WeatherGrabber(QObject *parent) : QObject(parent)
 {
@@ -133,6 +134,12 @@ WeatherGrabber::WeatherGrabber(QObject *parent) : QObject(parent)
     connect(&nf_manager, SIGNAL(finished(QNetworkReply*)), this, SLOT(replyFinishedForecast(QNetworkReply*)));
     connect(&ng_manager, SIGNAL(finished(QNetworkReply*)), this, SLOT(replyFinishedLocation(QNetworkReply*)));
     connect(&nfg_manager, SIGNAL(finished(QNetworkReply*)), this, SLOT(replyFinishedForecastLocation(QNetworkReply*)));
+    connect(&nreverse_manager, SIGNAL(finished(QNetworkReply*)), this, SLOT(replyFinishedReverseLocation(QNetworkReply*)));
+    m_locationTimeout.setSingleShot(true);
+    connect(&m_locationTimeout, &QTimer::timeout, this, [this]() {
+        m_locationStatus = tr("Standort konnte nicht ermittelt werden.");
+        emit locationStatusChanged();
+    });
 }
 
 WeatherGrabber::~WeatherGrabber()
@@ -153,6 +160,7 @@ void WeatherGrabber::setLocation(const QString &a)
         return;
 
     m_location = normalized;
+    emit locationChanged();
 
     QSettings settings;
     settings.setValue("location", m_location);
@@ -166,6 +174,96 @@ QString WeatherGrabber::location() const
     return m_location;
 }
 
+QString WeatherGrabber::locationStatus() const
+{
+    return m_locationStatus;
+}
+
+QString WeatherGrabber::weatherStatus() const
+{
+    return m_weatherStatus;
+}
+
+void WeatherGrabber::determineLocation()
+{
+    m_locationStatus = tr("Standort wird ermittelt...");
+    emit locationStatusChanged();
+
+    if (!m_positionSource)
+        m_positionSource = QGeoPositionInfoSource::createDefaultSource(this);
+
+    if (!m_positionSource) {
+        m_locationStatus = tr("Standorterkennung wird nicht unterstützt.");
+        emit locationStatusChanged();
+        return;
+    }
+
+    connect(m_positionSource, &QGeoPositionInfoSource::positionUpdated,
+            this, &WeatherGrabber::positionUpdated);
+    connect(m_positionSource, &QGeoPositionInfoSource::errorOccurred,
+            this, &WeatherGrabber::positionError);
+
+    m_positionSource->requestUpdate(10000);
+    m_locationTimeout.start(10000);
+}
+
+void WeatherGrabber::positionUpdated(const QGeoPositionInfo &position)
+{
+    if (!position.isValid())
+        return;
+
+    m_locationTimeout.stop();
+    m_positionSource->stopUpdates();
+    lat = position.coordinate().latitude();
+    lon = position.coordinate().longitude();
+
+    m_locationStatus = tr("Ort wird bestimmt...");
+    emit locationStatusChanged();
+
+    QUrlQuery query;
+    query.addQueryItem("lat", QString::number(lat, 'f', 6));
+    query.addQueryItem("lon", QString::number(lon, 'f', 6));
+    query.addQueryItem("limit", "1");
+    query.addQueryItem("appid", ApiKey);
+
+    QUrl url(BaseUrl + "/geo/1.0/reverse");
+    url.setQuery(query);
+    nreverse_manager.get(QNetworkRequest(url));
+}
+
+void WeatherGrabber::positionError(QGeoPositionInfoSource::Error error)
+{
+    Q_UNUSED(error);
+    m_locationTimeout.stop();
+    m_locationStatus = tr("Standort konnte nicht ermittelt werden.");
+    emit locationStatusChanged();
+}
+
+void WeatherGrabber::replyFinishedReverseLocation(QNetworkReply *reply)
+{
+    if (reply->error()) {
+        m_locationStatus = tr("Ort konnte nicht bestimmt werden.");
+        emit locationStatusChanged();
+        reply->deleteLater();
+        return;
+    }
+
+    const QJsonDocument document = QJsonDocument::fromJson(reply->readAll());
+    const QJsonArray locations = document.isArray() ? document.array() : QJsonArray();
+    reply->deleteLater();
+
+    if (!locations.isEmpty()) {
+        const QJsonObject location = locations.first().toObject();
+        const QString name = location.value("name").toString().trimmed();
+        const QString state = location.value("state").toString().trimmed();
+        setLocation(name.isEmpty() ? state : name);
+    }
+
+    m_locationStatus = tr("Aktueller Standort");
+    emit locationStatusChanged();
+    requestCurrentForCoordinates(lat, lon);
+}
+
 void WeatherGrabber::readCurrWeather()
 {
     QUrlQuery query;
@@ -176,6 +274,19 @@ void WeatherGrabber::readCurrWeather()
     QUrl url(BaseUrl + "/geo/1.0/direct");
     url.setQuery(query);
     ng_manager.get(QNetworkRequest(url));
+}
+
+void WeatherGrabber::requestCurrentForCoordinates(double latitude, double longitude)
+{
+    QUrlQuery query;
+    query.addQueryItem("lat", QString::number(latitude, 'f', 6));
+    query.addQueryItem("lon", QString::number(longitude, 'f', 6));
+    query.addQueryItem("units", "metric");
+    query.addQueryItem("appid", ApiKey);
+
+    QUrl url(BaseUrl + "/data/2.5/weather");
+    url.setQuery(query);
+    nc_manager.get(QNetworkRequest(url));
 }
 
 void WeatherGrabber::replyFinishedLocation(QNetworkReply *reply)
@@ -215,69 +326,46 @@ void WeatherGrabber::replyFinishedCurrent(QNetworkReply *reply)
 {
     if(reply->error())
     {
-        qDebug() << "ERROR reading weather api!";
-        qDebug() << reply->errorString();
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        m_weatherStatus = tr("Wetterdaten nicht verfügbar");
+        emit weatherStatusChanged();
+        qWarning() << "ERROR reading weather api:" << reply->errorString()
+                   << "HTTP status:" << httpStatus;
         reply->deleteLater();
         return;
     }
-    QFile *file = new QFile("current_weather.json");
-    if(file->open(QIODevice::ReadWrite | QIODevice::Truncate | QIODevice::Text))
-    {
-        file->write(reply->readAll());
-        file->flush();
-        file->close();
-    }
-    delete file;
-
+    const QByteArray data = reply->readAll();
     reply->deleteLater();
-    parseCurrentWeather();
+    m_weatherStatus.clear();
+    emit weatherStatusChanged();
+    parseCurrentWeather(data);
 }
 
-void WeatherGrabber::parseCurrentWeather()
+void WeatherGrabber::parseCurrentWeather(const QByteArray &data)
 {
-    QString val;
-    QFile file;
-    QJsonDocument document;
-    QJsonObject baseObject;
-    QJsonValue value;
-    QJsonArray arr;
-
-    file.setFileName("current_weather.json");
-    file.open(QIODevice::ReadOnly | QIODevice::Text);
-    val = file.readAll();
-    file.close();
-    // get base object
-    document = QJsonDocument::fromJson(val.toUtf8());
+    const QJsonDocument document = QJsonDocument::fromJson(data);
     if(document.isObject())
     {
-        baseObject = document.object();
+        const QJsonObject baseObject = document.object();
         // get coordinates for later use
-        value = baseObject.value(QString("coord"));
-        QJsonObject coord = value.toObject();
-        value = coord["lon"];
-        lon = value.toDouble();
-        value = coord["lat"];
-        lat = value.toDouble();
+        const QJsonObject coord = baseObject.value(QString("coord")).toObject();
+        lon = coord.value("lon").toDouble();
+        lat = coord.value("lat").toDouble();
         //get temperatures
-        value = baseObject.value(QString("main"));
-        QJsonObject temps = value.toObject();
-        value = temps["temp"];
-        m_day = value.toDouble();
-        value = temps["temp_min"];
-        m_min = value.toDouble();
-        value = temps["temp_max"];
-        m_max = value.toDouble();
+        const QJsonObject temps = baseObject.value(QString("main")).toObject();
+        m_day = temps.value("temp").toDouble();
+        m_min = temps.value("temp_min").toDouble();
+        m_max = temps.value("temp_max").toDouble();
         //get weather icon
-        value = baseObject.value(QString("weather"));
-        arr = value.toArray();
-        //first object
-        QJsonObject data = arr[0].toObject();
-        value = data["id"];
-        weather_id.clear();
-        weather_id.append(owmIcons.value(value.toInt()));
+        const QJsonArray arr = baseObject.value(QString("weather")).toArray();
+        if (!arr.isEmpty()) {
+            const QJsonObject weather = arr.first().toObject();
+            weather_id.clear();
+            weather_id.append(owmIcons.value(weather.value("id").toInt()));
+        }
         // current date
-        value = baseObject.value(QString("dt"));
-        m_date = QDateTime::fromMSecsSinceEpoch((qint64)value.toDouble()*1000).toString("dd.MM.yyyy");
+        const qint64 timestamp = baseObject.value("dt").toDouble();
+        m_date = QDateTime::fromSecsSinceEpoch(timestamp).toString("dd.MM.yyyy");
     }
 
     emit currWeatherChanged();
@@ -336,34 +424,24 @@ void WeatherGrabber::replyFinishedForecast(QNetworkReply *reply)
 {
     if(reply->error())
     {
-        qDebug() << "ERROR reading weather api!";
-        qDebug() << reply->errorString();
+        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        m_weatherStatus = tr("Vorhersage nicht verfügbar");
+        emit weatherStatusChanged();
+        qWarning() << "ERROR reading forecast api:" << reply->errorString()
+                   << "HTTP status:" << httpStatus;
         reply->deleteLater();
         return;
     }
-    QFile *file = new QFile("forecast_weather.json");
-    if(file->open(QIODevice::ReadWrite | QIODevice::Truncate | QIODevice::Text))
-    {
-        file->write(reply->readAll());
-        file->flush();
-        file->close();
-    }
-    delete file;
-
+    const QByteArray data = reply->readAll();
     reply->deleteLater();
-    parseForecastWeather();
+    m_weatherStatus.clear();
+    emit weatherStatusChanged();
+    parseForecastWeather(data);
 }
 
-void WeatherGrabber::parseForecastWeather()
+void WeatherGrabber::parseForecastWeather(const QByteArray &data)
 {
-    QFile file("forecast_weather.json");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        emit forecastWeatherChanged();
-        return;
-    }
-
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
-    file.close();
+    const QJsonDocument document = QJsonDocument::fromJson(data);
 
     m_dates.clear();
     m_icons.clear();

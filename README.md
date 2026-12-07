@@ -16,3 +16,8 @@ The local `openweathermap_api_key.h` is ignored by Git and must not be committed
 
 Open `Probearbeit.pro` in Qt Creator, or build it with qmake and make for the
 desired Qt kit.
+
+## Standortermittlung
+
+Die Schaltfläche „Aktuellen Standort“ verwendet die Qt-Positionierung des Geräts.
+Auf Android sind dafür Standortberechtigung und Standortdienste erforderlich.
